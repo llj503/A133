@@ -114,7 +114,7 @@ index 9bbf025e0..cf39a8313 100644
  	if(!psLINFBInfo)
  	{
  		pr_err("No Linux framebuffer (fbdev) device is registered!\n"
- diff --git a/bsp/modules/gpu/img-rgx/linux/rogue_km/services/server/common/cache_km.c b/bsp/modules/gpu/img-rgx/linux/rogue_km/services/server/common/cache_km.c
+diff --git a/bsp/modules/gpu/img-rgx/linux/rogue_km/services/server/common/cache_km.c b/bsp/modules/gpu/img-rgx/linux/rogue_km/services/server/common/cache_km.c
 index 7877daf69..1eb1717b2 100644
 --- a/bsp/modules/gpu/img-rgx/linux/rogue_km/services/server/common/cache_km.c
 +++ b/bsp/modules/gpu/img-rgx/linux/rogue_km/services/server/common/cache_km.c
