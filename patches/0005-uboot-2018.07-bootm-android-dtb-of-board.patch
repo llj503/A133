@@ -1,0 +1,101 @@
+diff --git a/src/common/bootm.c b/src/common/bootm.c
+index 0d37ac5b..52ea6210 100644
+--- a/src/common/bootm.c
++++ b/src/common/bootm.c
+@@ -19,6 +19,7 @@
+ #include <lzma/LzmaDec.h>
+ #include <lzma/LzmaTools.h>
+ #include <sunxi_board.h>
++#include <android_image.h>
+ #if defined(CONFIG_CMD_USB)
+ #include <usb.h>
+ #endif
+@@ -253,7 +254,7 @@ static int bootm_find_os(cmd_tbl_t *cmdtp, int flag, int argc,
+ 	return 0;
+ }
+ 
+-#ifdef CONFIG_OF_SEPARATE
++#if defined(CONFIG_OF_SEPARATE) || defined(CONFIG_OF_BOARD)
+ int use_android_image_dtb(void)
+ {
+ 	int err;
+@@ -261,34 +262,44 @@ int use_android_image_dtb(void)
+ 	u32 new_fdt_totalsize;
+ 	ulong dtb_data;
+ 	ulong dtb_len;
++	const struct andr_img_hdr *hdr;
+ 	buf = map_sysmem(images.os.start, 0);
+-	if (buf && genimg_get_format(buf) == IMAGE_FORMAT_ANDROID) {
+-		if (android_image_get_dtb(buf, &dtb_data, &dtb_len)) {
+-			puts("Cannot get android dtb\n");
+-			return -1;
+-		}
++	if (!buf || genimg_get_format(buf) != IMAGE_FORMAT_ANDROID)
++		return 0;
+ 
+-		err = fdt_check_header((void *)dtb_data);
+-		if (err < 0) {
+-			printf("libfdt fdt_check_header(): %s\n", fdt_strerror(err));
+-			return -1;
+-		} else {
+-			debug("android fdt check ok, fdt size %lu\n", dtb_len);
+-		}
++	hdr = (const struct andr_img_hdr *)buf;
++	if (!hdr->dtb_size) {
++		debug("android image has no dtb, keep current fdt\n");
++		return 0;
++	}
+ 
+-		new_fdt_totalsize = fdt_totalsize(dtb_data);
+-		if (new_fdt_totalsize > (gd->fdt_size)) {
+-			printf("new fdt(%u) biger than now fdt(%lu)\n",
+-			 new_fdt_totalsize, gd->fdt_size);
+-			return -1;
+-		}
++	if (android_image_get_dtb(hdr, &dtb_data, &dtb_len)) {
++		puts("Cannot get android dtb\n");
++		return -1;
++	}
+ 
+-		memcpy((void *)gd->fdt_blob, (void *)dtb_data, new_fdt_totalsize);
++	err = fdt_check_header((void *)dtb_data);
++	if (err < 0) {
++		printf("libfdt fdt_check_header(): %s\n", fdt_strerror(err));
++		return -1;
++	} else {
++		debug("android fdt check ok, fdt size %lu\n", dtb_len);
++	}
+ 
+-		/* fdt_size is the space reserved by uboot for fdt, now set to new fdt */
+-		fdt_set_totalsize((void *)gd->fdt_blob, gd->fdt_size);
++	new_fdt_totalsize = fdt_totalsize(dtb_data);
++	if (new_fdt_totalsize > (gd->fdt_size)) {
++		printf("new fdt(%u) biger than now fdt(%lu)\n",
++		 new_fdt_totalsize, gd->fdt_size);
++		return -1;
+ 	}
+ 
++	memset((void *)gd->fdt_blob, 0, gd->fdt_size);
++	memcpy((void *)gd->fdt_blob, (void *)dtb_data, new_fdt_totalsize);
++
++	/* fdt_size is the space reserved by uboot for fdt, now set to new fdt */
++	fdt_set_totalsize((void *)gd->fdt_blob, gd->fdt_size);
++	printf("Using DTB from Android boot image (%u bytes)\n", new_fdt_totalsize);
++
+ 	return 0;
+ }
+ #endif
+@@ -342,6 +353,13 @@ int bootm_find_images(int flag, int argc, char * const argv[])
+ 		return 1;
+ 	}
+ #endif
++#elif defined(CONFIG_OF_BOARD) && !defined(CONFIG_SUNXI_NECESSARY_REPLACE_FDT)
++#ifndef CONFIG_SUNXI_REPLACE_FDT_FROM_PARTITION
++	if (use_android_image_dtb()) {
++		puts("Use android image dtb fail!\n");
++		return 1;
++	}
++#endif
+ #endif
+ 	if (IS_ENABLED(CONFIG_DISTRO_DEFAULTS)) {
+ 		images.ft_addr = (char *)env_get_hex("fdt_addr_r", CONFIG_SUNXI_FDT_ADDR);
