@@ -26,7 +26,7 @@
 
 | 文件 | 内容 | 涉及文件数 |
 |---|---|---|
-| [0001-v20-dts-and-makefile.patch](patches/kernel-v0.22/0001-v20-dts-and-makefile.patch) | 新增 `arch/arm64/boot/dts/allwinner/sun50iw10p1-powkiddy-v20.dts`（完整独立文件，含显示/背光/PMIC/按键/GPU OPP 等全部最终改动）及 DTS `Makefile` 中 `dtb-$(CONFIG_ARCH_SUN50IW10)` 编译项 | 2 |
+| [0001-dts-makefile.patch](patches/kernel-v0.22/0001-dts-makefile.patch) | 仅修改 DTS `Makefile`，新增 `dtb-$(CONFIG_ARCH_SUN50IW10)` 编译项（DTS 本体由脚本从 `dts/sun50iw10p1-powkiddy-v20.dts` 单一正本拷入，避免双份内容不一致） | 1 |
 | [0002-display-drivers.patch](patches/kernel-v0.22/0002-display-drivers.patch) | disp2 驱动/Kconfig/Makefile 编译适配、`panels/rgp35_nv3051.c` 面板驱动、Kconfig 符号修正、`fbmem.c` 导出 `get_fb_info`/`put_fb_info`（GPU/显示栈符号需求） | 11 |
 | [0003-pm-pwm-audio.patch](patches/kernel-v0.22/0003-pm-pwm-audio.patch) | `gpu_domain.c`（GPU 电源域）、`pwm-sunxi.c`（背光 PWM）、`snd_sun50iw10_codec.c`（内部 codec 音频寄存器/通路） | 3 |
 | [0004-input-dma-mm.patch](patches/kernel-v0.22/0004-input-dma-mm.patch) | `rocknix-joypad.c` 手柄驱动适配、`dma-heap.c`/`dma-heap.h`（DE/显示 CMA 分配）、`pgtable-generic.c` 导出 `__pte_offset_map` | 4 |
@@ -38,7 +38,7 @@
 2. **`bsp/include/sunxi-autogen.h`**：顶层 `Makefile` 的 `LINUXINCLUDE` 含 `-I$(srctree)/bsp/include`（如 `ccu_common.c` 包含 `<sunxi-autogen.h>`），该文件是 BSP 构建期生成头（被 `.gitignore` 忽略），脚本会自动写入最小定义（`AW_BSP_VERSION`）。
 3. **[configs/sun50iw10p1_v20_defconfig](configs/sun50iw10p1_v20_defconfig)**：对应真机 **v0.22** 完整配置（含 `CONFIG_LCD_SUPPORT_RGP35_NV3051=y`、`CONFIG_INPUT_JOYDEV=y`）。
    - 回环验证：`make ARCH=arm64 sun50iw10p1_v20_defconfig` 展开后的全部 `CONFIG_*` 与真机 v0.22 `.config` **差异为 0**（与 v0.21 基线 `.config.bak-v021` 相比仅多出 `CONFIG_INPUT_JOYDEV=y`）。
-4. **[dts/sun50iw10p1-powkiddy-v20.dts](dts/sun50iw10p1-powkiddy-v20.dts)**：完整 DTS 的单独可读副本（内容与 `0001` 补丁中新增文件一致，方便直接查看）。
+4. **[dts/sun50iw10p1-powkiddy-v20.dts](dts/sun50iw10p1-powkiddy-v20.dts)**：完整板级 DTS **唯一正本**（12,981 字节，包含显示/背光/PMIC/按键/GPU OPP/音频等全部最终改动），脚本直接把它拷入内核树。
 
 ### 一键复现（推荐）
 
@@ -47,7 +47,7 @@ git clone https://github.com/lcdyk0517/a527.bsp.6.6.git
 cd a527.bsp.6.6
 git checkout c1c10676c75647debddcfa69bc245cfda5f983df
 
-# 克隆本仓库后运行脚本（自动复制 .dtsi + git apply 0001~0005 + defconfig + autogen 头 + 编译 DTB）
+# 克隆本仓库后运行脚本（自动复制两个 .dtsi 和正本 .dts + git apply 0001~0005 + defconfig + autogen 头 + 编译并 sha256 强校验 DTB）
 bash /path/to/A133/scripts/apply_v20_kernel.sh "$PWD" "$HOME/v20-linux66-out"
 
 # 如需同时编译内核 Image（加 --build-image；脚本已处理 ARCH=arm64 与 KBUILD_MODPOST_WARN=1）：

@@ -322,7 +322,6 @@
 				regulator-min-microvolt = <0x7a120>;
 				regulator-max-microvolt = <0x3567e0>;
 				regulator-enable-ramp-delay = <0x3e8>;
-				regulator-always-on;
 			};
 
 			cldo3 {
