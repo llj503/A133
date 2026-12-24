@@ -7,7 +7,9 @@
 
 ## 结论
 
-**不能直接使用仓库中的 A527 成品；源码层面保留有 A133 支持，可以移植编译，但目前不建议替换 V20 已验证可用的 U-Boot 2018.05。**
+> **2026-12-24 后续结果：已完成适配并真机验证通过。** 基于本仓库 2018.07 源码编译的 U-Boot 2018.07 已通过 `boot_package` 刷入 V20，正常进入 Linux 6.6 Debian；完整步骤、补丁与校验值见 [v20-uboot-2018.07-a133.md](v20-uboot-2018.07-a133.md)。以下保留 2026-12-23 的原始可行性分析。
+
+**不能直接使用仓库中的 A527 成品；源码层面保留有 A133 支持，可以移植编译；原始 2018.07 编译产物 602,196 B 超出旧 884,736 B `boot_package`，需要裁剪配置（并补上 `CONFIG_OF_BOARD` 的 Android DTB 加载）后才能替换。**
 
 分三层：
 
@@ -106,3 +108,11 @@ V20 现有 `boot_package.fex` 固定长度 **884,736 B**：
 - 当前可用 V20 U-Boot 源码：`/home/llj503/v20-selfbuild/u-boot-2018`
 - 当前可用 U-Boot 交付文件：`/home/llj503/v20-selfbuild/deliver/uboot/u-boot.bin`（SHA256 `fa917aab8bcbd334c7ac115a945d55028c4b99d868bf0915256ff303dc432d80`）
 - V20 显示 bring-up 总结与 DTS 补丁见本仓库 `README.md`、`docs/v20-linux66-bringup.md`、`patches/0001-arm64-dts-allwinner-v20-display-v0.16.patch`。
+
+## 后续更新（2026-12-24）：已完成移植并真机通过
+
+- **裁剪方案**：新增 `src/configs/sun50iw10p1_v20_a133_defconfig`，只关闭 V20 不用的 `CONFIG_SUNXI_NAND`、`CONFIG_SUNXI_MAC`、`CONFIG_SUNXI_NSI`、`CONFIG_AXP81X_POWER` / `CONFIG_AXP858_POWER` / `CONFIG_AXP806_POWER`、`CONFIG_CMD_SUNXI_MEMTEST`，保留 AXP2202、USB/EFEX/BURN、secure boot/verifier 等原功能。`u-boot.bin` 降到 434,400 B。
+- **关键修复**：`a527-u-boot` 的 2018.07 只在 `CONFIG_OF_SEPARATE` 下调用 `use_android_image_dtb()`；V20 使用 `CONFIG_OF_BOARD=y`，导致内核拿到 U-Boot 旧 DTB 而黑屏。已补齐 `CONFIG_OF_BOARD` 分支（`common/bootm.c`）并恢复 `memset` 清旧 FDT，启动日志出现 `Using DTB from Android boot image (...)`。
+- **打包**：只替换 V20 原 `boot_package` 的 `u-boot.bin`，保留原 `monitor.bin` / `scp.bin` / `dtb.bin`；`dragonsecboot -pack` 输出 753,664 B，补 0 到 884,736 B。最终 SHA256 `31a8bcca43933d9b42e12c22c3e95844381dd4573a2c3604291f0a5a10961bae`。
+- **真机验证**：UART 和 ADB 均确认 `uboot_message=2018.07(12/24/2026-04:36:40)`；Linux `6.6.98+ #26`、屏幕、`/dev/dri` GPU、ADB 均正常。
+- 补丁见 `patches/0004-uboot-2018.07-add-v20-a133-defconfig.patch`、`patches/0005-uboot-2018.07-bootm-android-dtb-of-board.patch`；详情见 [v20-uboot-2018.07-a133.md](v20-uboot-2018.07-a133.md)。
