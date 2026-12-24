@@ -106,3 +106,21 @@ Linux v20-debian 6.6.98+ #14 SMP PREEMPT Tue Dec 22 14:46:29 CST 2026 aarch64 GN
 
 - v0.12 基线整卡：`v20-debian-v0.12-net-adb-20261222.img.gz`（SHA256 `81bc8d01948a5f75f70ac6622f44293bb16975a589fb87a444543d1533b716a5`）。
 - 仅回退 p1：刷回 `boot-v0.14-display.img` 或 v0.12 boot 镜像。
+
+## 后续进展（v0.17～v0.21，2026-12-24 真机验证）
+
+- **音频（v0.19c）**：修复 `sunxi:Lsound-codec err 814`；内部 codec + 喇叭 PA 验证可出声，耳机也有声；音量偏大时存在爆音/破音，暂按可接受保留。回退包见 `V20-linux66-bringup/linux66-v19c-audio-20261224/`。
+- **GE8300 PowerVR GPU（v0.20）**：使用 SDK 自带 PVR DDK（BVNC `22.102.54.38`）编译 `pvrsrvkm.ko` / `dc_sunxi.ko`，适配 6.6 API；内核侧补 `gpu_domain` reset 容错、`pvrmod`/debugfs 空指针保护、`CacheOpInit2` 失败回退、`vmap` 参数等。真机 `opengles_demo` 输出 EGL 1.4（Imagination）、RGBA/FSAA 与 shader 全部成功，无内核 oops。
+  - 内核支持补丁：`patches/0002-v20-linux66-gpu-support.patch`
+  - 最终模块 SHA256：`pvrsrvkm.ko` `b6e3bd9e...`、`dc_sunxi.ko` `7748258b...`
+  - 开机自动加载：`/etc/modules-load.d/v20-gpu.conf`（`pvrsrvkm`、`dc_sunxi`），`/lib/modules/6.6.98+/extra/`
+- **adbd 开机异常**：根因是旧 `/etc/init.d/usbadb` 在 FunctionFS descriptors 尚未就绪时绑定 UDC，`ffs_do_functionfs_bind()` 返回 `-ENODEV`，残留 adbd 占用 `tcp:5037`。新脚本等待 UDC/ep1/200ms 并重试 3 次，开机后 ADB 自动可用（备份 `/etc/init.d/usbadb.bak.v1`）。
+- **v0.21 DTS GPU OPP 与显示日志清理**：`&disp` 的 `fb_debug` 从 1 改为 0（`pan_display ret 12/13` 是成功时剩余 jiffies，`fb_debug=1` 走 `KERN_ERR` 刷屏）；新增 `&gpu` 节点（`pll_rate=504000`、4 档 OPP `504/472.5/441/252 MHz @ 950 mV`、`gpu_idle=0`、`dvfs_status=1`）。补丁：`patches/0003-v21-dts-gpu-opp-fbquiet.patch`。
+- **v0.21 真机状态**：
+  - 内核：`Linux v20-debian 6.6.98+ #26 SMP PREEMPT Thu Dec 24 12:14:41 CST 2026 aarch64`
+  - GPU：`pvrsrvkm 1800000.gpu` 读到 4 档 OPP，`core 504000000`，`[drm] Initialized pvr ... on minor 0`；`/dev/dri/card0`、`renderD128`
+  - 显示日志：`pan_display|sunxi:disp:[ERR]` 计数为 0
+  - p1 boot：`boot-v0.21-gpu-opp.img`，16,252,928 B，SHA256 `1af07abb785cf26b23925142a20407e64becb0c9dce941be69a9f1a02003c677`
+  - 内核 Image：15,304,712 B，SHA256 `fce5beacbb58e8d4b350f2499546097b1fac0ea05b67323a8b8bcea99387053a`；DTB：81,928 B，SHA256 `26e9eba67d9a432b8026990aaeed877f896032ec9786179da36f5dc64abfa740`
+- **U-Boot 2018.07**：2026-12-24 已从 2018.05 切换到基于 `lcdyk0517/a527-u-boot` 编译的 2018.07，真机验证通过；详见 [v20-uboot-2018.07-a133.md](v20-uboot-2018.07-a133.md) 与 `patches/0004~0005`。
+- **剩余非关键告警**：`sunxi:twi-7081400.s_twi:[ERR]: pinctrl_lookup_state(sleep) failed`，不影响启动与功能。
