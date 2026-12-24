@@ -24,7 +24,7 @@ index 000000000..2fcd735d2
 +#ifndef __PVR_STDARG_SHIM_H__
 +#define __PVR_STDARG_SHIM_H__
 +#include <linux/stdarg.h>
-+#endif
++#endif 
 diff --git a/bsp/modules/gpu/img-rgx/linux/rogue_km/include/stdbool.h b/bsp/modules/gpu/img-rgx/linux/rogue_km/include/stdbool.h
 new file mode 100644
 index 000000000..7feff45b3
@@ -36,7 +36,7 @@ index 000000000..7feff45b3
 +#define __PVR_STDBOOL_SHIM_H__
 +#include <linux/types.h>
 +#include <linux/stddef.h>
-+#endif
++#endif 
 diff --git a/bsp/modules/gpu/img-rgx/linux/rogue_km/include/stddef.h b/bsp/modules/gpu/img-rgx/linux/rogue_km/include/stddef.h
 new file mode 100644
 index 000000000..dcb9fe000
@@ -48,7 +48,7 @@ index 000000000..dcb9fe000
 +#define __PVR_STDDEF_SHIM_H__
 +#include <linux/stddef.h>
 +#include <linux/types.h>
-+#endif
++#endif 
 diff --git a/bsp/modules/gpu/img-rgx/linux/rogue_km/kernel/drivers/staging/imgtec/pvr_vmap.h b/bsp/modules/gpu/img-rgx/linux/rogue_km/kernel/drivers/staging/imgtec/pvr_vmap.h
 index 19fe8b8f1..be44f19fd 100644
 --- a/bsp/modules/gpu/img-rgx/linux/rogue_km/kernel/drivers/staging/imgtec/pvr_vmap.h
@@ -213,7 +213,7 @@ index ec38ac673..da0bd8788 100644
  	}
  	_PagePoolUnlock();
  
-}
+
 diff --git a/bsp/modules/gpu/img-rgx/linux/rogue_km/services/server/env/linux/pmr_os.c b/bsp/modules/gpu/img-rgx/linux/rogue_km/services/server/env/linux/pmr_os.c
 index 00bb901eb..f9042988b 100644
 --- a/bsp/modules/gpu/img-rgx/linux/rogue_km/services/server/env/linux/pmr_os.c
