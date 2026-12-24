@@ -1,0 +1,325 @@
+--- a/arch/arm64/boot/dts/allwinner/sun50iw10p1-powkiddy-v20.dts
++++ b/arch/arm64/boot/dts/allwinner/sun50iw10p1-powkiddy-v20.dts
+@@ -1,8 +1,8 @@
+ // SPDX-License-Identifier: GPL-2.0+
+ /*
+- * Minimal Powkiddy V20 (Allwinner A133P / sun50iw10p1) device tree
+- * for Linux 6.6 bring-up. Only UART0 and SDC0 are enabled by default;
+- * display, PMIC, audio, keys and GPU nodes are added incrementally.
++ * Powkiddy V20 (Allwinner A133P / sun50iw10p1) Linux 6.6 bring-up DTS.
++ * v0.13: add PMIC (AXP2202) + regulators, PWM backlight, RGP35_NV3051
++ * 640x480 MIPI-DSI panel and disp2 display controller.
+  */
+ 
+ /dts-v1/;
+@@ -10,7 +10,7 @@
+ #include "sun50iw10p1.dtsi"
+ 
+ / {
+-	model = "Powkiddy V20 (A133P) minimal 6.6 bring-up";
++	model = "Powkiddy V20 (A133P) 6.6 bring-up";
+ 	compatible = "powkiddy,v20", "allwinner,sun50iw10p1";
+ 
+ 	chosen {
+@@ -45,3 +45,300 @@
+ &ohci0 { status = "disabled"; };
+ &ehci1 { status = "disabled"; };
+ &ohci1 { status = "disabled"; };
++
++/* ------------------------------------------------------------------ */
++/* v0.13: display + backlight + PMIC                                  */
++/* ------------------------------------------------------------------ */
++
++/* PWM0 on PD23 drives the LCD backlight (4.9: lcd_pwm_ch = 0, 50 kHz). */
++&pio {
++	pwm0_pins_a: pwm0-pins-a {
++		pins = "PD23";
++		function = "pwm0";
++	};
++
++	pwm0_pins_b: pwm0-pins-b {
++		pins = "PD23";
++		function = "gpio_in";
++	};
++};
++
++&pwm0 {
++	pinctrl-names = "active", "sleep";
++	pinctrl-0 = <&pwm0_pins_a>;
++	pinctrl-1 = <&pwm0_pins_b>;
++	status = "okay";
++};
++
++&{/aliases} {
++	/* sunxi-pwm's probe calls of_alias_get_id(np, "pwm") on the
++	 * pwm@300a000 controller. Exact, unnumbered "pwm" aliases are ignored
++	 * by of_alias_scan(), and the SoC dtsi's pwm0 alias points at the
++	 * child pwm0@300a010, so redirect the numbered pwm0 alias to the
++	 * controller. Channel child nodes are still resolved via sunxi-pwms.
++	 */
++	pwm0 = &pwm;
++};
++
++&disp {
++	/* disp2's legacy pwm_request() is adapted to pwm_get() in 6.6;
++	 * link PWM0 here (channel 0, 50 kHz, normal polarity).
++	 */
++	pwms = <&pwm 0 50000 0>;
++
++	/* v0.15: 6.6 fb_top.c reads framebuffer boot parameters as DT
++	 * properties on the disp node (fb_num/fb_format/fbN_map/fbN_width/
++	 * fbN_height). 640x480 RGB888 on display0, UI channel 1, layer 0.
++	 */
++	fb_num = <1>;
++	fb_format = <0>;
++	fb_debug = <1>;
++	fb0_map = <0 1 0 16>;
++	fb0_width = <640>;
++	fb0_height = <480>;
++
++	/* v0.15: lcd_regulator_get_wrap() calls regulator_get(dev, name)
++	 * with the 4.9 lcd_power strings; bind them as supplies here.
++	 */
++	axp2202-cldo1-supply = <&reg_cldo1>;
++	axp2202-bldo3-supply = <&reg_bldo3>;
++	axp2202-bldo1-supply = <&reg_bldo1>;
++	axp2202-aldo2-supply = <&reg_aldo2>;
++
++	/* v0.15: wait for pio (pinctrl) before disp probes, otherwise
++	 * lcd_gpio_0/lcd_bl_en parsing gets -EPROBE_DEFER and is discarded.
++	 * v0.16: use the DSI pin group, NOT pwm0_pins_a: if disp claims PD23
++	 * then pwm0 child's pinctrl_select_state(active) fails with -EBUSY,
++	 * leaving the backlight PWM disabled.
++	 */
++	pinctrl-names = "default";
++	pinctrl-0 = <&dsi4lane_pins_a>;
++	status = "okay";
++
++	/* Required by parser_disp_init_para() in 6.6 dev_disp.c; values
++	 * follow the 4.9 V20 DTS (screen0 = LCD, screen1 unused).
++	 */
++	disp_init_enable = <1>;
++	disp_mode = <0>;
++	display_device_num = <1>;
++	screen0_output_type = <1>;
++	screen0_output_mode = <4>;
++	screen1_output_type = <0>;
++	chn_cfg_mode = <1>;
++};
++
++&lcd0 {
++	status = "okay";
++	pinctrl-names = "active", "sleep";
++	pinctrl-0 = <&dsi4lane_pins_a>;
++	pinctrl-1 = <&dsi4lane_pins_b>;
++
++	lcd_used = <1>;
++	lcd_driver_name = "RGP35_NV3051";
++	lcd_if = <4>;			/* MIPI-DSI */
++	lcd_x = <640>;
++	lcd_y = <480>;
++	lcd_width = <70>;
++	lcd_height = <53>;
++	lcd_backlight = <50>;
++	lcd_pwm_used = <1>;
++	lcd_pwm_ch = <0>;
++	lcd_pwm_freq = <50000>;
++	lcd_pwm_pol = <0>;
++	lcd_pwm_max_limit = <255>;
++	lcd_dclk_freq = <25>;
++	lcd_hbp = <100>;
++	lcd_ht = <825>;
++	lcd_hspw = <20>;
++	lcd_vbp = <16>;
++	lcd_vt = <514>;
++	lcd_vspw = <4>;
++	lcd_dsi_if = <0>;
++	lcd_dsi_lane = <4>;
++	lcd_dsi_format = <0>;
++	lcd_dsi_te = <0>;
++	lcd_dsi_eotp = <0>;
++	lcd_frm = <0>;
++	lcd_io_phase = <0>;
++	lcd_gamma_en = <0>;
++	lcd_bright_curve_en = <0>;
++	lcd_cmap_en = <0>;
++	deu_mode = <0>;
++	lcdgamma4iep = <0x16>;
++	smart_color = <0x5a>;
++	lcd_power = "axp2202-cldo1";
++	lcd_power1 = "axp2202-bldo3";
++	lcd_power2 = "axp2202-bldo1";
++	lcd_power3 = "axp2202-aldo2";
++	lcd_gpio_0 = <&pio PD 22 GPIO_ACTIVE_HIGH>;	/* panel reset */
++	lcd_gpio_1 = <&pio PE 0 GPIO_ACTIVE_HIGH>;
++	lcd_bl_en = <&pio PB 8 GPIO_ACTIVE_HIGH>;
++	lcd_bl_0_percent = <0>;
++	lcd_bl_100_percent = <100>;
++};
++
++/* AXP2202 PMIC on s_twi0 (twi6) at 0x34; IRQ not used for v0.13. */
++&twi6 {
++	status = "okay";
++	clock-frequency = <200000>;
++
++	pmu@34 {
++		compatible = "x-powers,axp2202";
++		reg = <0x34>;
++		status = "okay";
++		x-powers,drive-vbus-en;
++		wakeup-source;
++
++		regulators {
++			dcdc1 {
++				regulator-name = "axp2202-dcdc1";
++				regulator-min-microvolt = <0x7a120>;
++				regulator-max-microvolt = <0x177fa0>;
++				regulator-ramp-delay = <0xfa>;
++				regulator-enable-ramp-delay = <0x3e8>;
++				regulator-boot-on;
++				regulator-always-on;
++			};
++
++			dcdc2 {
++				regulator-name = "axp2202-dcdc2";
++				regulator-min-microvolt = <0x7a120>;
++				regulator-max-microvolt = <0x33e140>;
++				regulator-ramp-delay = <0xfa>;
++				regulator-enable-ramp-delay = <0x3e8>;
++				regulator-boot-on;
++				regulator-always-on;
++			};
++
++			dcdc3 {
++				regulator-name = "axp2202-dcdc3";
++				regulator-min-microvolt = <0x7a120>;
++				regulator-max-microvolt = <0x1c1380>;
++				regulator-ramp-delay = <0xfa>;
++				regulator-enable-ramp-delay = <0x3e8>;
++				regulator-always-on;
++			};
++
++			dcdc4 {
++				regulator-name = "axp2202-dcdc4";
++				regulator-min-microvolt = <0xf4240>;
++				regulator-max-microvolt = <0x387520>;
++				regulator-ramp-delay = <0xfa>;
++				regulator-enable-ramp-delay = <0x3e8>;
++			};
++
++			rtcldo {
++				regulator-name = "axp2202-rtcldo";
++				regulator-min-microvolt = <0x1b7740>;
++				regulator-max-microvolt = <0x1b7740>;
++				regulator-boot-on;
++				regulator-always-on;
++			};
++
++			aldo1 {
++				regulator-name = "axp2202-aldo1";
++				regulator-min-microvolt = <0x7a120>;
++				regulator-max-microvolt = <0x3567e0>;
++				regulator-enable-ramp-delay = <0x3e8>;
++			};
++
++			reg_aldo2: aldo2 {
++				regulator-name = "axp2202-aldo2";
++				regulator-min-microvolt = <0x7a120>;
++				regulator-max-microvolt = <0x3567e0>;
++				regulator-enable-ramp-delay = <0x3e8>;
++				regulator-boot-on;
++				regulator-always-on;
++			};
++
++			aldo3 {
++				regulator-name = "axp2202-aldo3";
++				regulator-min-microvolt = <0x7a120>;
++				regulator-max-microvolt = <0x3567e0>;
++				regulator-enable-ramp-delay = <0x3e8>;
++				regulator-always-on;
++				regulator-boot-on;
++			};
++
++			aldo4 {
++				regulator-name = "axp2202-aldo4";
++				regulator-min-microvolt = <0x7a120>;
++				regulator-max-microvolt = <0x3567e0>;
++				regulator-enable-ramp-delay = <0x3e8>;
++				regulator-always-on;
++				regulator-boot-on;
++			};
++
++			reg_bldo1: bldo1 {
++				regulator-name = "axp2202-bldo1";
++				regulator-min-microvolt = <0x7a120>;
++				regulator-max-microvolt = <0x3567e0>;
++				regulator-enable-ramp-delay = <0x3e8>;
++				regulator-boot-on;
++				regulator-always-on;
++			};
++
++			bldo2 {
++				regulator-name = "axp2202-bldo2";
++				regulator-min-microvolt = <0x7a120>;
++				regulator-max-microvolt = <0x3567e0>;
++				regulator-enable-ramp-delay = <0x3e8>;
++				regulator-boot-on;
++				regulator-always-on;
++			};
++
++			reg_bldo3: bldo3 {
++				regulator-name = "axp2202-bldo3";
++				regulator-min-microvolt = <0x7a120>;
++				regulator-max-microvolt = <0x3567e0>;
++				regulator-enable-ramp-delay = <0x3e8>;
++			};
++
++			bldo4 {
++				regulator-name = "axp2202-bldo4";
++				regulator-min-microvolt = <0x7a120>;
++				regulator-max-microvolt = <0x3567e0>;
++				regulator-enable-ramp-delay = <0x3e8>;
++			};
++
++			reg_cldo1: cldo1 {
++				regulator-name = "axp2202-cldo1";
++				regulator-min-microvolt = <0x7a120>;
++				regulator-max-microvolt = <0x3567e0>;
++				regulator-enable-ramp-delay = <0x3e8>;
++			};
++
++			cldo2 {
++				regulator-name = "axp2202-cldo2";
++				regulator-min-microvolt = <0x7a120>;
++				regulator-max-microvolt = <0x3567e0>;
++				regulator-enable-ramp-delay = <0x3e8>;
++			};
++
++			cldo3 {
++				regulator-name = "axp2202-cldo3";
++				regulator-min-microvolt = <0x7a120>;
++				regulator-max-microvolt = <0x3567e0>;
++				regulator-ramp-delay = <0x9c4>;
++				regulator-enable-ramp-delay = <0x3e8>;
++				regulator-boot-on;
++				regulator-always-on;
++			};
++
++			cldo4 {
++				regulator-name = "axp2202-cldo4";
++				regulator-min-microvolt = <0x7a120>;
++				regulator-max-microvolt = <0x3567e0>;
++				regulator-enable-ramp-delay = <0x3e8>;
++			};
++
++			cpusldo {
++				regulator-name = "axp2202-cpusldo";
++				regulator-min-microvolt = <0x7a120>;
++				regulator-max-microvolt = <0x155cc0>;
++				regulator-boot-on;
++				regulator-always-on;
++			};
++		};
++	};
++};
+\ No newline at end of file
