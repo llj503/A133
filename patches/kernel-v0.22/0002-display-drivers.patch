@@ -1,0 +1,531 @@
+diff --git a/bsp/drivers/video/sunxi/disp2/disp/Makefile b/bsp/drivers/video/sunxi/disp2/disp/Makefile
+index 464aa3a72..741827bfa 100644
+--- a/bsp/drivers/video/sunxi/disp2/disp/Makefile
++++ b/bsp/drivers/video/sunxi/disp2/disp/Makefile
+@@ -27,6 +27,7 @@ disp-$(CONFIG_AW_DISP2_FB_ROTATION_SUPPORT) += de/disp_rotation_sw.o
+ disp-$(CONFIG_AW_DISP2_FB_HW_ROTATION_SUPPORT) += fb_g2d_rot.o
+ 
+ disp-objs += lcd/panels.o lcd/lcd_source.o lcd/default_panel.o
++disp-$(CONFIG_LCD_SUPPORT_RGP35_NV3051) += lcd/rgp35_nv3051.o
+ disp-objs += of_service.o de/lcd_debug.o
+ 
+ disp-$(CONFIG_LCD_SUPPORT_HE0801A068) += lcd/he0801a068.o
+diff --git a/bsp/drivers/video/sunxi/disp2/disp/de/Makefile b/bsp/drivers/video/sunxi/disp2/disp/de/Makefile
+index a44628832..a36d34663 100644
+--- a/bsp/drivers/video/sunxi/disp2/disp/de/Makefile
++++ b/bsp/drivers/video/sunxi/disp2/disp/de/Makefile
+@@ -110,5 +110,5 @@ sub_dir = lowlevel_v2x
+ endif
+ 
+ ifneq ($(sub_dir),)
+--include $(obj)/de/$(sub_dir)/Makefile
++-include $(srctree)/$(src)/de/$(sub_dir)/Makefile
+ endif
+diff --git a/bsp/drivers/video/sunxi/disp2/disp/de/disp_lcd.c b/bsp/drivers/video/sunxi/disp2/disp/de/disp_lcd.c
+index 4a3e79ccd..c6159a238 100644
+--- a/bsp/drivers/video/sunxi/disp2/disp/de/disp_lcd.c
++++ b/bsp/drivers/video/sunxi/disp2/disp/de/disp_lcd.c
+@@ -887,12 +887,11 @@ static s32 lcd_clk_config(struct disp_device *lcd)
+ 		pll_rate_set = clk_get_rate(lcdp->clk_parent);
+ 	}
+ 
+-	if (clk_info.lcd_div)
+-		lcd_rate_set = pll_rate_set / clk_info.lcd_div;
+-	else
+-		lcd_rate_set = pll_rate_set;
+-
+-	clk_set_rate(lcdp->clk_tcon_lcd, lcd_rate_set);
++	/* v0.18: program the TCON divider for the requested lcd_rate.
++	 * Parent is pll-periph0-2x (1.2GHz): M=8 gives exact 150MHz -> 25MHz dclk.
++	 * Deriving the target from pll_rate_set would request 1.2GHz and keep M=1.
++	 */
++	clk_set_rate(lcdp->clk_tcon_lcd, lcd_rate);
+ #else
+ 	} else
+ 		lcd_rate = dclk_rate * clk_info.tcon_div;
+@@ -949,8 +948,16 @@ static s32 lcd_clk_config(struct disp_device *lcd)
+ 		}
+ 	}
+ #endif
+-	dclk_rate_set = lcd_rate_set / clk_info.tcon_div;
+ 	panel = &lcdp->panel_info;
++	/* v0.18b: for DSI the pixel clock is lcd_rate / dsi_div (6), not
++	 * lcd_rate / tcon_div (4).  With tcon-lcd0 = 150MHz this makes
++	 * dclk_rate_set = 25MHz, matching the panel request, so the bogus
++	 * "clk real" warning and tcon_clk_div_ajust are skipped.
++	 */
++	if (panel->lcd_if == LCD_IF_DSI)
++		dclk_rate_set = lcd_rate_set / clk_info.dsi_div;
++	else
++		dclk_rate_set = lcd_rate_set / clk_info.tcon_div;
+ 	if ((lcd_rate_set != lcd_rate) || (dclk_rate_set != dclk_rate)) {
+ #ifndef CONFIG_ARCH_SUN55IW3
+ 		if (pll_rate_set > pll_rate) {
+@@ -2850,7 +2857,7 @@ s32 disp_lcd_gpio_set_direction(struct disp_device *lcd, u32 io_index,
+ 	}
+ 
+ 	if (direction) {
+-		value = __gpio_get_value(gpio);
++		value = gpio_get_value(gpio);
+ 		ret = gpio_direction_output(gpio, value);
+ 		if (ret) {
+ 			DE_WARN("gpio_direction_output for %s failed\n", gpio_name);
+@@ -2887,7 +2894,7 @@ s32 disp_lcd_gpio_get_value(struct disp_device *lcd, u32 io_index)
+ 		return DIS_FAIL;
+ 	}
+ 
+-	return __gpio_get_value(gpio);
++	return gpio_get_value(gpio);
+ }
+ 
+ s32 disp_lcd_gpio_set_value(struct disp_device *lcd, u32 io_index, u32 data)
+@@ -2913,7 +2920,7 @@ s32 disp_lcd_gpio_set_value(struct disp_device *lcd, u32 io_index, u32 data)
+ 		return DIS_FAIL;
+ 	}
+ 
+-	__gpio_set_value(gpio, data);
++	gpio_set_value(gpio, data);
+ 
+ 	return DIS_SUCCESS;
+ }
+diff --git a/bsp/drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_dsi.c b/bsp/drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_dsi.c
+index 00559a18b..05857f8ac 100644
+--- a/bsp/drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_dsi.c
++++ b/bsp/drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_dsi.c
+@@ -1341,4 +1341,20 @@ void dsi_read_mode_en(u32 sel, u32 en)
+ 		dsi_start(sel, DSI_START_HSTX);
+ }
+ 
++
++s32 dsi_turn_on_peripheral_command(__u32 sel)
++{
++	volatile __u8 *p = (__u8 *)dsi_dev[sel]->dsi_cmd_tx;
++
++	while (dsi_inst_busy(sel))
++		;
++
++	*(p++) = DSI_DT_TURN_ON;
++	*(p++) = 0x00;
++	*(p++) = 0x00;
++	*(p++) = dsi_ecc_pro(dsi_dev[sel]->dsi_cmd_tx[0].dwval);
++	dsi_start(sel, DSI_START_LPTX);
++	return 0;
++}
++
+ #endif
+diff --git a/bsp/drivers/video/sunxi/disp2/disp/dev_disp.c b/bsp/drivers/video/sunxi/disp2/disp/dev_disp.c
+index de1f65b40..da14f6a01 100644
+--- a/bsp/drivers/video/sunxi/disp2/disp/dev_disp.c
++++ b/bsp/drivers/video/sunxi/disp2/disp/dev_disp.c
+@@ -5594,7 +5594,7 @@ static int __init disp_module_init(void)
+ 		return -1;
+ 	}
+ 
+-	disp_class = class_create(THIS_MODULE, "disp");
++	disp_class = class_create("disp");
+ 	if (IS_ERR(disp_class)) {
+ 		DE_ERR("class_create fail\n");
+ 		return -1;
+diff --git a/bsp/drivers/video/sunxi/disp2/disp/disp_sys_intf.c b/bsp/drivers/video/sunxi/disp2/disp/disp_sys_intf.c
+index 8ace18f26..a12796744 100644
+--- a/bsp/drivers/video/sunxi/disp2/disp/disp_sys_intf.c
++++ b/bsp/drivers/video/sunxi/disp2/disp/disp_sys_intf.c
+@@ -205,7 +205,7 @@ int disp_sys_script_get_item(char *main_name, char *sub_name, int value[],
+ 	u32 len = 0;
+ 	struct device_node *node;
+ 	int ret = 0;
+-	enum of_gpio_flags flags;
++	int flags = 0;
+ 
+ 	len = sprintf(compat, "allwinner,sunxi-%s", main_name);
+ 	if (len > 32)
+@@ -244,13 +244,13 @@ int disp_sys_script_get_item(char *main_name, char *sub_name, int value[],
+ 		gpio_info->gpio = -1;
+ 		gpio_info->name[0] = '\0';
+ 
+-		gpio = of_get_named_gpio_flags(node, sub_name, 0, &flags);
++		gpio = of_get_named_gpio(node, sub_name, 0);
+ 		if (!gpio_is_valid(gpio))
+ 			return -EINVAL;
+ 
+ 		gpio_info->gpio = gpio;
+ 		memcpy(gpio_info->name, sub_name, strlen(sub_name) + 1);
+-		gpio_info->value = (flags == OF_GPIO_ACTIVE_LOW) ? 0 : 1;
++		gpio_info->value = 1; /* active-high in 6.6 DT GPIO spec */
+ 		DE_INFO("%s.%s gpio=%d, value:%d\n", main_name, sub_name,
+ 		      gpio_info->gpio, gpio_info->value);
+ 	} else if (type == 4) {
+@@ -387,7 +387,7 @@ int disp_sys_gpio_set_direction(u32 p_handler, u32 direction,
+ 		if (direction) {
+ 			s32 value;
+ 
+-			value = __gpio_get_value(p_handler);
++			value = gpio_get_value(p_handler);
+ 			ret = gpio_direction_output(p_handler, value);
+ 			if (ret != 0)
+ 				DE_WARN("gpio_direction_output fail\n");
+@@ -406,7 +406,7 @@ int disp_sys_gpio_set_direction(u32 p_handler, u32 direction,
+ int disp_sys_gpio_get_value(u32 p_handler, const char *gpio_name)
+ {
+ 	if (p_handler)
+-		return __gpio_get_value(p_handler);
++		return gpio_get_value(p_handler);
+ 	DE_WARN("OSAL_GPIO_DevREAD_ONEPIN_DATA, hdl is NULL\n");
+ 
+ 	return -1;
+@@ -416,7 +416,7 @@ int disp_sys_gpio_set_value(u32 p_handler, u32 value_to_gpio,
+ 			    const char *gpio_name)
+ {
+ 	if (p_handler)
+-		__gpio_set_value(p_handler, value_to_gpio);
++		gpio_set_value(p_handler, value_to_gpio);
+ 	else
+ 		DE_WARN("OSAL_GPIO_DevWRITE_ONEPIN_DATA, hdl is NULL\n");
+ 
+@@ -559,7 +559,9 @@ uintptr_t disp_sys_pwm_request(u32 pwm_id)
+ 
+ 	struct pwm_device *pwm_dev;
+ 
+-	pwm_dev = pwm_request(pwm_id, "lcd");
++	if (pwm_id != 0)
++		DE_WARN("disp_sys_pwm_request: only pwm0 supported, got %u\n", pwm_id);
++	pwm_dev = pwm_get(g_disp_drv.dev, NULL);
+ 
+ 	if ((pwm_dev == NULL) || IS_ERR(pwm_dev)) {
+ 		DE_WARN("disp_sys_pwm_request pwm %d fail! %ld\n", pwm_id,
+@@ -598,8 +600,8 @@ int disp_sys_pwm_free(uintptr_t p_handler)
+ 		DE_WARN("disp_sys_pwm_free, handle is NULL\n");
+ 		ret = -1;
+ 	} else {
+-		pwm_free(pwm_dev);
+-		DE_INFO("disp_sys_pwm_free pwm %d\n", pwm_dev->pwm);
++		pwm_put(pwm_dev);
++		DE_INFO("disp_sys_pwm_free pwm %d\n", pwm_dev->hwpwm);
+ 	}
+ 
+ 	return ret;
+@@ -616,7 +618,7 @@ int disp_sys_pwm_enable(uintptr_t p_handler)
+ 		ret = -1;
+ 	} else {
+ 		ret = pwm_enable(pwm_dev);
+-		DE_INFO("disp_sys_pwm_Enable pwm %d\n", pwm_dev->pwm);
++		DE_INFO("disp_sys_pwm_Enable pwm %d\n", pwm_dev->hwpwm);
+ 	}
+ 
+ 	return ret;
+@@ -633,7 +635,7 @@ int disp_sys_pwm_disable(uintptr_t p_handler)
+ 		ret = -1;
+ 	} else {
+ 		pwm_disable(pwm_dev);
+-		DE_INFO("disp_sys_pwm_Disable pwm %d\n", pwm_dev->pwm);
++		DE_INFO("disp_sys_pwm_Disable pwm %d\n", pwm_dev->hwpwm);
+ 	}
+ 
+ 	return ret;
+@@ -651,7 +653,7 @@ int disp_sys_pwm_config(uintptr_t p_handler, int duty_ns, int period_ns)
+ 	} else {
+ 		ret = pwm_config(pwm_dev, duty_ns, period_ns);
+ 		DE_DEBUG("disp_sys_pwm_Config pwm %d, <%d / %d>\n",
+-			pwm_dev->pwm, duty_ns, period_ns);
++			pwm_dev->hwpwm, duty_ns, period_ns);
+ 	}
+ 
+ 	return ret;
+@@ -671,9 +673,9 @@ int disp_sys_pwm_set_polarity(uintptr_t p_handler, int polarity)
+ 		memset(&state, 0, sizeof(struct pwm_state));
+ 		pwm_get_state(pwm_dev, &state);
+ 		state.polarity = polarity;
+-		ret = pwm_apply_state(pwm_dev, &state);
++		ret = pwm_apply_might_sleep(pwm_dev, &state);
+ 		DE_INFO("disp_sys_pwm_Set_Polarity pwm %d, active %s\n",
+-		      pwm_dev->pwm, (polarity == 0) ? "high" : "low");
++		      pwm_dev->hwpwm, (polarity == 0) ? "high" : "low");
+ 	}
+ 
+ 	return ret;
+diff --git a/bsp/drivers/video/sunxi/disp2/disp/lcd/Kconfig b/bsp/drivers/video/sunxi/disp2/disp/lcd/Kconfig
+index 576434e37..48ec6ebe2 100644
+--- a/bsp/drivers/video/sunxi/disp2/disp/lcd/Kconfig
++++ b/bsp/drivers/video/sunxi/disp2/disp/lcd/Kconfig
+@@ -284,3 +284,9 @@ config LCD_SUPPORT_GM7321C
+ 	default y
+ 	help
+ 		if you want to support LCD_SUPPORT_GM7321C panel for display driver, select it.
++
++config LCD_SUPPORT_RGP35_NV3051
++	bool "LCD support Powkiddy V20 RGP35_NV3051 640x480 MIPI-DSI panel"
++	default n
++	help
++	  If you want to support the RGP35_NV3051 panel for display driver, select it.
+diff --git a/bsp/drivers/video/sunxi/disp2/disp/lcd/panels.c b/bsp/drivers/video/sunxi/disp2/disp/lcd/panels.c
+index 55c1d09c7..30adbf862 100644
+--- a/bsp/drivers/video/sunxi/disp2/disp/lcd/panels.c
++++ b/bsp/drivers/video/sunxi/disp2/disp/lcd/panels.c
+@@ -15,6 +15,9 @@
+ struct sunxi_lcd_drv g_lcd_drv;
+ 
+ struct __lcd_panel *panel_array[] = {
++#if IS_ENABLED(CONFIG_LCD_SUPPORT_RGP35_NV3051)
++	&rgp35_nv3051_panel,
++#endif
+ #if IS_ENABLED(CONFIG_EINK_PANEL_USED)
+ 	&default_eink,
+ #endif
+diff --git a/bsp/drivers/video/sunxi/disp2/disp/lcd/panels.h b/bsp/drivers/video/sunxi/disp2/disp/lcd/panels.h
+index c9223c6cc..337224537 100644
+--- a/bsp/drivers/video/sunxi/disp2/disp/lcd/panels.h
++++ b/bsp/drivers/video/sunxi/disp2/disp/lcd/panels.h
+@@ -210,5 +210,8 @@ extern struct __lcd_panel ILI9881T_INCELL_800X1280_mipi_panel;
+ #endif
+ extern struct __lcd_panel SQ101D_Q5DI404_84H501_mipi_panel;
+ extern struct __lcd_panel super_lcd_panel;
++#if IS_ENABLED(CONFIG_LCD_SUPPORT_RGP35_NV3051)
++extern struct __lcd_panel rgp35_nv3051_panel;
++#endif
+ 
+ #endif
+diff --git a/bsp/drivers/video/sunxi/disp2/disp/lcd/rgp35_nv3051.c b/bsp/drivers/video/sunxi/disp2/disp/lcd/rgp35_nv3051.c
+new file mode 100644
+index 000000000..bd143b1e7
+--- /dev/null
++++ b/bsp/drivers/video/sunxi/disp2/disp/lcd/rgp35_nv3051.c
+@@ -0,0 +1,225 @@
++/*
++ * Powkiddy V20 (A133P) RGP35_NV3051 MIPI-DSI panel driver.
++ *
++ * Reconstructed from the vendor 4.9.191 kernel binary so the mainline-ish
++ * Tina4 4.9.191 kernel can drive the same panel on the Powkiddy V20.
++ */
++#include "panels.h"
++
++extern s32 dsi_turn_on_peripheral_command(__u32 sel);
++
++struct __lcd_panel rgp35_nv3051_panel;
++
++static void lcd_power_on(u32 sel);
++static void lcd_power_off(u32 sel);
++static void lcd_bl_open(u32 sel);
++static void lcd_bl_close(u32 sel);
++static void lcd_panel_init(u32 sel);
++static void lcd_panel_exit(u32 sel);
++
++static void lcd_cfg_panel_info(struct panel_extend_para *info)
++{
++	u32 i = 0, j = 0;
++	u32 items;
++	u8 lcd_gamma_tbl[][2] = {
++		{0, 0},
++		{15, 15},
++		{30, 30},
++		{45, 45},
++		{60, 60},
++		{75, 75},
++		{90, 90},
++		{105, 105},
++		{120, 120},
++		{135, 135},
++		{150, 150},
++		{165, 165},
++		{180, 180},
++		{195, 195},
++		{210, 210},
++		{225, 225},
++		{240, 240},
++		{255, 255},
++	};
++	u32 lcd_cmap_tbl[2][3][4] = {
++		{
++			{0x1, 0x4, 0x9, 0xc},
++			{0x0, 0x6, 0x8, 0xe},
++			{0x2, 0x5, 0xa, 0xd},
++		},
++		{
++			{0xc, 0x9, 0x4, 0x1},
++			{0xe, 0x8, 0x6, 0x0},
++			{0xd, 0xa, 0x5, 0x2},
++		},
++	};
++
++	items = sizeof(lcd_gamma_tbl) / 2;
++	for (i = 0; i < items - 1; i++) {
++		u32 num = lcd_gamma_tbl[i + 1][0] - lcd_gamma_tbl[i][0];
++
++		for (j = 0; j < num; j++) {
++			u32 value = lcd_gamma_tbl[i][1] +
++				((lcd_gamma_tbl[i + 1][1] - lcd_gamma_tbl[i][1])
++				 * j) / num;
++
++			info->lcd_gamma_tbl[lcd_gamma_tbl[i][0] + j] =
++				(value << 16) + (value << 8) + value;
++		}
++	}
++	info->lcd_gamma_tbl[255] = (lcd_gamma_tbl[items - 1][1] << 16) +
++		(lcd_gamma_tbl[items - 1][1] << 8) +
++		lcd_gamma_tbl[items - 1][1];
++
++	memcpy(info->lcd_cmap_tbl, lcd_cmap_tbl, sizeof(lcd_cmap_tbl));
++}
++
++struct lcm_setting_table {
++	u8 cmd;
++	u32 count;
++	u8 para_list[64];
++};
++
++static struct lcm_setting_table lcm_init_table[] = {
++	{0xe0, 2, {0xab, 0xba} },
++	{0xe1, 2, {0xba, 0xab} },
++	{0xb1, 4, {0x10, 0x01, 0x47, 0xff} },
++	{0xb2, 6, {0x0c, 0x08, 0x04, 0x50, 0x50, 0x14} },
++	{0xb3, 3, {0x56, 0x12, 0xe0} },
++	{0xb4, 3, {0x33, 0x30, 0x04} },
++	{0xb6, 7, {0xb0, 0x00, 0x00, 0x10, 0x00, 0x10, 0x00} },
++	{0xb8, 5, {0x05, 0x12, 0x29, 0x49, 0x48} },
++	{0xb9, 38, {
++		0x7f, 0x63, 0x52, 0x45, 0x42, 0x34, 0x39, 0x24,
++		0x3e, 0x3d, 0x3c, 0x59, 0x46, 0x4d, 0x3e, 0x3d,
++		0x30, 0x22, 0x00, 0x7f, 0x63, 0x52, 0x45, 0x42,
++		0x34, 0x39, 0x24, 0x3e, 0x3d, 0x3c, 0x59, 0x46,
++		0x4d, 0x3e, 0x3d, 0x30, 0x22, 0x00} },
++	{0xc0, 16, {
++		0x32, 0x10, 0x12, 0x34, 0x22, 0x22, 0x22, 0x22,
++		0x90, 0x04, 0x90, 0x04, 0x0f, 0x00, 0x00, 0xc1} },
++	{0xc1, 10, {
++		0x12, 0x9f, 0x8e, 0x89, 0x90, 0x04, 0x90, 0x04,
++		0x54, 0x40} },
++	{0xc2, 12, {
++		0x77, 0x09, 0x08, 0x89, 0x08, 0x11, 0x22, 0x33,
++		0x44, 0x87, 0x18, 0x00} },
++	{0xc3, 22, {
++		0x88, 0x4a, 0x24, 0x24, 0x1e, 0x1f, 0x12, 0x0c,
++		0x0e, 0x10, 0x04, 0x06, 0x24, 0x24, 0x02, 0x02,
++		0x02, 0x02, 0x02, 0x02, 0x02, 0x02} },
++	{0xc4, 22, {
++		0x09, 0x0b, 0x24, 0x24, 0x1e, 0x1f, 0x13, 0x0d,
++		0x0f, 0x11, 0x05, 0x07, 0x24, 0x24, 0x02, 0x02,
++		0x02, 0x02, 0x02, 0x02, 0x02, 0x02} },
++	{0xc6, 2, {0x46, 0x55} },
++	{0xc8, 6, {0x12, 0x00, 0x31, 0x42, 0x34, 0x16} },
++	{0xca, 2, {0x18, 0x43} },
++	{0xcd, 8, {0x0e, 0x64, 0x64, 0x2c, 0x16, 0x6b, 0x06, 0xb3} },
++	{0xd2, 4, {0xe3, 0x2b, 0x38, 0x08} },
++	{0xd4, 11, {0x00, 0x01, 0x00, 0x0e, 0x04, 0x44, 0x08, 0x10, 0x00, 0x00, 0x00} },
++	{0xe6, 8, {0x80, 0x09, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff} },
++	{0xf0, 5, {0x12, 0x03, 0x20, 0x00, 0xff} },
++	{0xf3, 1, {0x03} },
++	{0x11, 0, {0} },
++	{0xfe, 0xfe, {0x78} },
++	{0x29, 0, {0} },
++	{0xfe, 0xfe, {0x14} },
++	{0xff, 0xff, {0} },
++};
++
++static void lcd_panel_init(u32 sel)
++{
++	struct lcm_setting_table *tbl;
++
++	sunxi_lcd_dsi_clk_enable(sel);
++	sunxi_lcd_delay_ms(120);
++	pr_info(" >>>>> RGP35 LCD <<<<<\n");
++
++	for (tbl = lcm_init_table; tbl->count != 0xff; tbl++) {
++		if (tbl->count == 0xfe)
++			sunxi_lcd_delay_ms(tbl->para_list[0]);
++		else
++			sunxi_lcd_dsi_gen_write(sel, tbl->cmd,
++						tbl->para_list, tbl->count);
++	}
++	dsi_turn_on_peripheral_command(sel);
++	sunxi_lcd_delay_ms(50);
++}
++
++static void lcd_panel_exit(u32 sel)
++{
++	/* Keep panel state as-is; the vendor driver has an empty exit hook. */
++}
++
++static void lcd_power_on(u32 sel)
++{
++	sunxi_lcd_power_enable(sel, 0);
++	sunxi_lcd_delay_ms(10);
++	sunxi_lcd_power_enable(sel, 1);
++	sunxi_lcd_delay_ms(10);
++	sunxi_lcd_pin_cfg(sel, 1);
++	sunxi_lcd_delay_ms(50);
++	sunxi_lcd_gpio_set_value(sel, 0, 1);
++	sunxi_lcd_delay_ms(100);
++	sunxi_lcd_gpio_set_value(sel, 0, 0);
++	sunxi_lcd_delay_ms(100);
++	sunxi_lcd_gpio_set_value(sel, 0, 1);
++	sunxi_lcd_delay_ms(100);
++}
++
++static void lcd_power_off(u32 sel)
++{
++	sunxi_lcd_pin_cfg(sel, 0);
++	sunxi_lcd_delay_ms(20);
++	sunxi_lcd_gpio_set_value(sel, 0, 0);
++	sunxi_lcd_delay_ms(5);
++	sunxi_lcd_power_disable(sel, 1);
++	sunxi_lcd_delay_ms(5);
++	sunxi_lcd_power_disable(sel, 0);
++}
++
++static void lcd_bl_open(u32 sel)
++{
++	sunxi_lcd_pwm_enable(sel);
++	sunxi_lcd_backlight_enable(sel);
++}
++
++static void lcd_bl_close(u32 sel)
++{
++	sunxi_lcd_backlight_disable(sel);
++	sunxi_lcd_pwm_disable(sel);
++}
++
++static s32 lcd_open_flow(u32 sel)
++{
++	LCD_OPEN_FUNC(sel, lcd_power_on, 10);
++	LCD_OPEN_FUNC(sel, lcd_panel_init, 10);
++	LCD_OPEN_FUNC(sel, sunxi_lcd_tcon_enable, 50);
++	LCD_OPEN_FUNC(sel, lcd_bl_open, 0);
++	return 0;
++}
++
++static s32 lcd_close_flow(u32 sel)
++{
++	LCD_CLOSE_FUNC(sel, lcd_bl_close, 0);
++	LCD_CLOSE_FUNC(sel, sunxi_lcd_tcon_disable, 0);
++	LCD_CLOSE_FUNC(sel, lcd_panel_exit, 200);
++	LCD_CLOSE_FUNC(sel, lcd_power_off, 500);
++	return 0;
++}
++
++static s32 lcd_user_defined_func(u32 sel, u32 para1, u32 para2, u32 para3)
++{
++	return 0;
++}
++
++struct __lcd_panel rgp35_nv3051_panel = {
++	.name = "RGP35_NV3051",
++	.func = {
++		.cfg_panel_info = lcd_cfg_panel_info,
++		.cfg_open_flow = lcd_open_flow,
++		.cfg_close_flow = lcd_close_flow,
++		.lcd_user_defined_func = lcd_user_defined_func,
++	},
++};
+\ No newline at end of file
+diff --git a/drivers/video/fbdev/core/fbmem.c b/drivers/video/fbdev/core/fbmem.c
+index 52bd3af54..625b28b9b 100644
+--- a/drivers/video/fbdev/core/fbmem.c
++++ b/drivers/video/fbdev/core/fbmem.c
+@@ -80,6 +80,8 @@ void put_fb_info(struct fb_info *fb_info)
+ 	if (fb_info->fbops->fb_destroy)
+ 		fb_info->fbops->fb_destroy(fb_info);
+ }
++EXPORT_SYMBOL_GPL(get_fb_info);
++EXPORT_SYMBOL_GPL(put_fb_info);
+ 
+ /*
+  * Helpers
