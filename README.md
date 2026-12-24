@@ -18,6 +18,21 @@
 - [docs/v20-linux66-bringup.md](docs/v20-linux66-bringup.md)：V20 Linux 6.6 bring-up 总结（v0.12 → v0.21 的显示、音频、GPU、adbd、OPP 结果与遗留问题）。
 - [docs/a527-uboot-analysis.md](docs/a527-uboot-analysis.md)：`lcdyk0517/a527-u-boot` 能否用于 V20/A133P 的原始可行性分析与实测结论（结论已更新为“移植完成”）。
 
+## 内核配置（defconfig）
+
+- [configs/sun50iw10p1_v20_defconfig](configs/sun50iw10p1_v20_defconfig)：当前真机已验证内核 **v0.21（`6.6.98+`）** 对应的内核 defconfig（由该版完整 `.config` 执行 `make savedefconfig` 生成）。已验证执行 `make ARCH=arm64 sun50iw10p1_v20_defconfig` 后与原 `.config` 的全部 `CONFIG_*` 符号差异为 **0**。
+- 大小：`5,452 B`；git blob SHA-1：`f14b1325b0bce2d189ed538e69cd1cbed5caf6ad`。
+- 使用方法（在 `lcdyk0517/a527.bsp.6.6` 内核源码树中，先打上 `patches/0001~0003`）：
+
+```sh
+# 将 defconfig 放入 arch/arm64/configs/
+cp configs/sun50iw10p1_v20_defconfig arch/arm64/configs/
+make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- sun50iw10p1_v20_defconfig
+make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j$(nproc) Image dtbs
+```
+
+> 注意：若 `make` 默认全量编译在 `deinterlace.ko` 等模块 `MODPOST` 阶段报未定义符号，可单独构建 `Image` 与 DTB（`KBUILD_MODPOST_WARN=1` 或 `make O=out ARCH=arm64 Image dtbs`）。defconfig 中 `CONFIG_INPUT_JOYDEV` 仍为 `n`（v0.21 状态）。
+
 ## 补丁
 
 - [patches/0001-arm64-dts-allwinner-v20-display-v0.16.patch](patches/0001-arm64-dts-allwinner-v20-display-v0.16.patch)：V20 DTS 从 v0.12 基线到 v0.16 的显示相关改动。
