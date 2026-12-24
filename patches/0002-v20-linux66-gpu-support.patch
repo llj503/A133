@@ -444,7 +444,7 @@ index 5e9be011c..cff542be2 100644
 +#endif
  	if (sysfs_create_group(&dev->kobj, &scene_ctrl_attribute_group)) {
  		dev_err(dev, "sunxi sysfs group creation failed!\n");
- 		return -ENODEV;
+ 	}
 @@ -708,7 +724,9 @@ int sunxi_platform_init(struct device *dev)
  void sunxi_platform_term(void)
  {
